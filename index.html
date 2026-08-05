@@ -333,6 +333,7 @@
   </div>
 </div>
 
+<script data-goatcounter="https://rainwatch.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 "use strict";
@@ -360,6 +361,15 @@ function nextColorIdx(){
   return places.length % PIN_COLORS.length;
 }
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+// GoatCounter custom events - each counted once per session to measure
+// engagement (did visitors actually use it), not raw click volume
+const tracked = new Set();
+function track(name){
+  if(tracked.has(name) || !window.goatcounter?.count) return;
+  tracked.add(name);
+  goatcounter.count({path: name, title: name, event: true});
+}
 function fmtTime(x){
   const d = x instanceof Date ? x : new Date(x);
   return d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
@@ -587,6 +597,7 @@ liveBtn.addEventListener("click", goLive);
 scrubber.addEventListener("input", () => {
   stopPlay();
   radar.live = false;
+  track("radar-scrubbed");
   showFrame(+scrubber.value);
 });
 
@@ -1042,7 +1053,7 @@ function setView(v){
   }
 }
 document.getElementById("viewMapBtn").addEventListener("click", () => setView("map"));
-document.getElementById("viewSplitBtn").addEventListener("click", () => setView("split"));
+document.getElementById("viewSplitBtn").addEventListener("click", () => { track("split-view"); setView("split"); });
 
 /* ================= search / add ================= */
 const searchInput = document.getElementById("searchInput");
@@ -1093,6 +1104,7 @@ function addPlace(r){
   };
   places.push(p);
   savePlaces();
+  track("place-added");
   renderCards();
   renderMarkers();
   if(viewMode === "split") buildSplit();
