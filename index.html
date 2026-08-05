@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rainwatch — family &amp; friends rain radar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --bg:#0C1322;
+    --panel:#131C30;
+    --panel-2:#182338;
+    --line:#26354D;
+    --ink:#EDF1F8;
+    --ink-2:#A3B2C9;
+    --muted:#6B7A93;
+    --accent:#3987e5;
+    --accent-soft:#86b6ef;
+    --alert:#d55181;
+    --ok:#199e70;
+    --radius:10px;
+    --mono:"IBM Plex Mono", ui-monospace, monospace;
+    --sans:"Space Grotesk", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:var(--sans); font-size:15px;
+    display:grid; grid-template-rows:56px 1fr; overflow:hidden;
+  }
+
+  /* ---------- header ---------- */
+  header{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:0 18px; border-bottom:1px solid var(--line); background:var(--panel);
+    gap:12px; z-index:1200; position:relative;
+  }
+  .brand{display:flex; align-items:baseline; gap:10px; min-width:0;}
+  .brand h1{font-size:17px; font-weight:700; letter-spacing:.14em;}
+  .brand h1 .drop{color:var(--accent);}
+  .brand .tag{font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .readout{
+    display:flex; align-items:center; gap:14px;
+    font-family:var(--mono); font-size:12px; color:var(--ink-2); white-space:nowrap;
+  }
+  .readout .dot{
+    width:8px; height:8px; border-radius:50%; background:var(--ok); display:inline-block;
+    margin-right:6px; animation:pulse 2.4s ease-in-out infinite;
+  }
+  .readout .dot.stale{background:var(--alert); animation:none;}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .hright{display:flex; align-items:center; gap:16px;}
+  .viewtoggle{display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; flex:none;}
+  .viewtoggle button{
+    background:none; border:none; color:var(--ink-2); cursor:pointer;
+    font-family:var(--mono); font-size:11px; letter-spacing:.08em; padding:6px 12px;
+  }
+  .viewtoggle button.on{background:var(--accent); color:#fff; font-weight:600;}
+  .viewtoggle button:not(.on):hover{color:var(--ink);}
+
+  /* ---------- layout ---------- */
+  .app{display:grid; grid-template-columns:340px 1fr; min-height:0;}
+  aside{
+    background:var(--panel); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; min-height:0;
+  }
+
+  /* ---------- search ---------- */
+  .search{padding:14px; border-bottom:1px solid var(--line); position:relative;}
+  .search input{
+    width:100%; padding:10px 12px; border-radius:var(--radius);
+    border:1px solid var(--line); background:var(--bg); color:var(--ink);
+    font:inherit; font-size:14px; outline:none;
+  }
+  .search input:focus{border-color:var(--accent);}
+  .search input::placeholder{color:var(--muted);}
+  .results{
+    position:absolute; left:14px; right:14px; top:calc(100% - 8px);
+    background:var(--panel-2); border:1px solid var(--line); border-radius:var(--radius);
+    overflow:hidden; z-index:1300; box-shadow:0 12px 32px rgba(0,0,0,.5);
+    display:none;
+  }
+  .results.open{display:block;}
+  .results button{
+    display:block; width:100%; text-align:left; padding:10px 12px;
+    background:none; border:none; border-bottom:1px solid var(--line);
+    color:var(--ink); font:inherit; font-size:13.5px; cursor:pointer;
+  }
+  .results button:last-child{border-bottom:none;}
+  .results button:hover, .results button:focus-visible{background:var(--bg); outline:none;}
+  .results .where{color:var(--muted); font-size:12px; margin-left:6px;}
+  .results .none{padding:10px 12px; color:var(--muted); font-size:13px;}
+
+  /* ---------- cards ---------- */
+  .cards{flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column; gap:10px;}
+  .empty{
+    margin:auto 8px; padding:28px 18px; text-align:center; color:var(--ink-2);
+    border:1px dashed var(--line); border-radius:var(--radius); font-size:13.5px; line-height:1.6;
+  }
+  .empty strong{color:var(--ink);}
+  .card{
+    background:var(--panel-2); border:1px solid var(--line); border-radius:var(--radius);
+    padding:12px 14px; cursor:pointer; transition:border-color .15s;
+  }
+  .card:hover{border-color:var(--accent);}
+  .card.raining{border-left:3px solid var(--accent);}
+  .card-top{display:flex; align-items:center; gap:10px;}
+  .avatar{
+    width:34px; height:34px; border-radius:50%; flex:none;
+    display:flex; align-items:center; justify-content:center;
+    font-weight:700; font-size:15px; color:#fff;
+  }
+  .who{min-width:0; flex:1;}
+  .who .name{font-weight:700; font-size:15px; display:flex; align-items:center; gap:6px;}
+  .who .name input{
+    font:inherit; color:var(--ink); background:var(--bg);
+    border:1px solid var(--accent); border-radius:6px; padding:2px 6px; width:100%; outline:none;
+  }
+  .who .place{font-size:12.5px; color:var(--ink-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .card-actions{display:flex; gap:2px; flex:none;}
+  .icon-btn{
+    background:none; border:none; color:var(--muted); cursor:pointer;
+    font-size:14px; padding:4px 6px; border-radius:6px; line-height:1;
+  }
+  .icon-btn:hover{color:var(--ink); background:var(--bg);}
+  .status-row{
+    display:flex; align-items:center; gap:10px; margin-top:10px;
+    font-family:var(--mono); font-size:13px;
+  }
+  .status-chip{
+    display:inline-flex; align-items:center; gap:6px; font-weight:600;
+    background:color-mix(in srgb, currentColor 12%, transparent);
+    padding:2px 9px; border-radius:999px;
+  }
+  .status-chip .sdot{width:7px; height:7px; border-radius:50%; display:inline-block;}
+  .status-rate{color:var(--ink-2);}
+  .status-temp{margin-left:auto; color:var(--ink-2);}
+  .outlook{margin-top:7px; font-size:13px; color:var(--ink-2); line-height:1.45;}
+  .outlook b{color:var(--ink); font-weight:500;}
+  .strip{
+    display:flex; align-items:flex-end; gap:2px; height:26px; margin-top:8px;
+    border-bottom:1px solid var(--line); padding-bottom:1px;
+  }
+  .strip i{flex:1; min-height:2px; border-radius:2px 2px 0 0; background:var(--accent);}
+  .strip i.zero{background:var(--line);}
+  .strip-scale{
+    display:flex; justify-content:space-between; font-family:var(--mono);
+    font-size:10px; color:var(--muted); margin-top:3px;
+  }
+  .stamp{font-family:var(--mono); font-size:10.5px; color:var(--muted); margin-top:8px;}
+
+  /* ---------- map ---------- */
+  .mapwrap{position:relative; min-height:0;}
+  #map{position:absolute; inset:0; background:#0A101B;}
+  .satellite-dim{filter:brightness(0.62) saturate(0.85);}
+  .leaflet-container{font-family:var(--sans);}
+  .leaflet-control-attribution{
+    background:rgba(12,19,34,.75)!important; color:var(--muted)!important; font-size:10px!important;
+  }
+  .leaflet-control-attribution a{color:var(--ink-2)!important;}
+  .leaflet-popup-content-wrapper{
+    background:var(--panel-2); color:var(--ink); border-radius:10px; border:1px solid var(--line);
+  }
+  .leaflet-popup-tip{background:var(--panel-2);}
+  .leaflet-popup-content{font-family:var(--sans); font-size:13px; margin:10px 14px;}
+  .pin{
+    width:30px; height:30px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-weight:700; font-size:13px; color:#fff; font-family:var(--sans);
+    border:2px solid rgba(255,255,255,.95); box-shadow:0 2px 10px rgba(0,0,0,.55);
+    position:relative;
+    background-size:cover; background-position:center;
+  }
+  .pin.img{color:transparent;}
+  .avatar{background-size:cover; background-position:center;}
+  .avatar.img{color:transparent; border:2px solid var(--line);}
+  .pin.raining::after{
+    content:""; position:absolute; inset:-2px; border-radius:50%;
+    border:2px solid var(--accent-soft); animation:ripple 1.8s ease-out infinite;
+  }
+  @keyframes ripple{
+    0%{transform:scale(1); opacity:.9;}
+    100%{transform:scale(2); opacity:0;}
+  }
+
+  /* ---------- split view ---------- */
+  .split{
+    position:absolute; inset:0; z-index:500;
+    display:none; gap:2px; background:var(--line);
+  }
+  .split.on{display:grid;}
+  .panel{position:relative; background:#0A101B; overflow:hidden; min-height:0; min-width:0;}
+  .pmap{position:absolute; inset:0;}
+  .plabel{
+    position:absolute; top:8px; left:8px; z-index:800;
+    display:flex; align-items:center; gap:8px; max-width:calc(100% - 56px);
+    background:rgba(12,19,34,.88); border:1px solid var(--line); border-radius:8px;
+    padding:5px 10px; font-family:var(--mono); font-size:12px; cursor:pointer;
+    box-shadow:0 2px 8px rgba(0,0,0,.4);
+  }
+  .plabel .pdot{width:9px; height:9px; border-radius:50%; flex:none;}
+  .plabel .pname{
+    font-family:var(--sans); font-weight:700; font-size:12.5px; color:var(--ink);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .plabel .pstat{white-space:nowrap; color:var(--ink-2);}
+  .pexpand{
+    position:absolute; top:8px; right:8px; z-index:800;
+    width:28px; height:28px; border-radius:8px; cursor:pointer;
+    background:rgba(12,19,34,.88); border:1px solid var(--line); color:var(--ink-2);
+  }
+  .pexpand:hover{color:var(--ink); border-color:var(--accent);}
+  .split-credit{
+    position:absolute; bottom:2px; right:6px; z-index:800;
+    font-size:9.5px; color:var(--muted);
+    background:rgba(12,19,34,.6); padding:1px 5px; border-radius:4px;
+  }
+  .split-empty{
+    grid-column:1/-1; display:flex; align-items:center; justify-content:center;
+    color:var(--ink-2); font-size:14px; padding:30px; text-align:center;
+  }
+
+  /* ---------- timeline (signature) ---------- */
+  .timeline{
+    position:absolute; left:50%; transform:translateX(-50%);
+    bottom:16px; z-index:1000;
+    width:min(660px, calc(100% - 24px));
+    background:rgba(19,28,48,.92); backdrop-filter:blur(6px);
+    border:1px solid var(--line); border-radius:12px;
+    padding:10px 14px; display:flex; align-items:center; gap:12px;
+    font-family:var(--mono); box-shadow:0 4px 18px rgba(0,0,0,.4);
+  }
+  .tl-btn{
+    background:var(--bg); border:1px solid var(--line); color:var(--ink);
+    border-radius:8px; padding:6px 10px; cursor:pointer; font:inherit; font-size:12px; flex:none;
+  }
+  .tl-btn:hover{border-color:var(--accent);}
+  .tl-btn.live-on{border-color:var(--accent); color:var(--accent-soft); font-weight:600; background:color-mix(in srgb, var(--accent) 18%, transparent);}
+  .lring{transform:rotate(-90deg); margin-right:6px; vertical-align:-2px;}
+  .lring circle{fill:none; stroke-width:2.2;}
+  .lring .ring-bg{stroke:color-mix(in srgb, var(--accent) 30%, transparent);}
+  .tl-btn:not(.live-on) .ring-bg{stroke:var(--line);}
+  .lring .ring-fg{
+    stroke:var(--accent-soft); stroke-linecap:round;
+    stroke-dasharray:34.56; stroke-dashoffset:34.56;
+    transition:stroke-dashoffset 1s linear;
+  }
+  .lring.sweep .ring-fg{animation:pulse 1.2s infinite;}
+  .scrub{flex:1; min-width:0;}
+  .scrub input[type=range]{
+    -webkit-appearance:none; appearance:none; width:100%; height:4px; border-radius:2px;
+    background:var(--line); outline:none; cursor:pointer;
+  }
+  .scrub input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
+    background:var(--accent-soft); border:2px solid var(--bg); box-shadow:0 0 0 1px var(--accent);
+  }
+  .scrub input[type=range]::-moz-range-thumb{
+    width:12px; height:12px; border-radius:50%;
+    background:var(--accent-soft); border:2px solid var(--bg); box-shadow:0 0 0 1px var(--accent);
+  }
+  .scrub-labels{
+    display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-top:4px;
+  }
+  .frame-time{flex:none; font-size:12px; color:var(--ink); min-width:86px; text-align:right;}
+  .frame-time .cast{color:var(--accent-soft); font-size:10px; display:block; text-align:right;}
+
+  @media (prefers-reduced-motion: reduce){
+    .pin.raining::after, .readout .dot, .tl-btn .ldot{animation:none;}
+  }
+  @media (max-width:860px){
+    body{overflow:auto;}
+    .app{grid-template-columns:1fr; grid-template-rows:52vh auto;}
+    .mapwrap{order:0; min-height:52vh;}
+    aside{order:1; border-right:none; border-top:1px solid var(--line); max-height:none;}
+    .cards{overflow:visible;}
+    .brand .tag{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>RAIN<span class="drop">WATCH</span></h1>
+    <span class="tag">who's getting rained on right now</span>
+  </div>
+  <div class="hright">
+    <div class="viewtoggle" aria-label="View mode">
+      <button id="viewMapBtn" class="on">MAP</button>
+      <button id="viewSplitBtn">SPLIT</button>
+    </div>
+    <div class="readout">
+      <span><span class="dot" id="syncDot"></span><span id="radarStamp">radar --:--</span></span>
+      <span id="syncCountdown">sync 60s</span>
+    </div>
+  </div>
+</header>
+
+<div class="app">
+  <aside>
+    <div class="search">
+      <input id="searchInput" type="text" autocomplete="off"
+             placeholder="Add a place — city, town, village…" aria-label="Search for a place to add">
+      <div class="results" id="searchResults" role="listbox"></div>
+    </div>
+    <div class="cards" id="cards"></div>
+  </aside>
+
+  <div class="mapwrap">
+    <div id="map"></div>
+    <div id="split" class="split" aria-label="Split view"></div>
+    <div class="timeline" role="group" aria-label="Radar timeline">
+      <button class="tl-btn" id="playBtn" aria-label="Play radar loop">▶</button>
+      <div class="scrub">
+        <input type="range" id="scrubber" min="0" max="0" value="0" step="1" aria-label="Radar frame">
+        <div class="scrub-labels"><span id="tlStart">--:--</span><span id="tlEnd">--:--</span></div>
+      </div>
+      <div class="frame-time"><span id="frameTime">--:--</span><span class="cast" id="frameKind"></span></div>
+      <button class="tl-btn live-on" id="liveBtn">
+        <svg class="lring" id="liveRing" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <circle class="ring-bg" cx="7" cy="7" r="5.5"/>
+          <circle class="ring-fg" id="liveRingFg" cx="7" cy="7" r="5.5"/>
+        </svg>LIVE</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+
+/* ================= state ================= */
+const STORE_KEY = "rainwatch:v1";
+const PIN_COLORS = ["#3987e5","#d95926","#199e70","#c98500","#d55181","#9085e9"]; // validated dark-mode set
+const RADAR_SYNC_MS = 60_000;
+const WEATHER_SYNC_MS = 300_000;
+const RADAR_OPACITY = 0.7;
+
+let places = loadPlaces();          // [{id,name,place,lat,lon,colorIdx}]
+const weather = {};                 // id -> {temp,precip,code,times,mm,at,error}
+const markers = {};                 // id -> L.marker
+
+function loadPlaces(){
+  try{ return JSON.parse(localStorage.getItem(STORE_KEY)) || []; }
+  catch{ return []; }
+}
+function savePlaces(){ localStorage.setItem(STORE_KEY, JSON.stringify(places)); }
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+function nextColorIdx(){
+  const used = places.map(p => p.colorIdx);
+  for(let i=0;i<PIN_COLORS.length;i++) if(!used.includes(i)) return i;
+  return places.length % PIN_COLORS.length;
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmtTime(x){
+  const d = x instanceof Date ? x : new Date(x);
+  return d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+}
+function localTime(tz){
+  try{ return new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", timeZone:tz}); }
+  catch{ return ""; }
+}
+
+/* ================= map ================= */
+const map = L.map("map", {zoomControl:false, worldCopyJump:true});
+L.control.zoom({position:"topright"}).addTo(map);
+// natural earth imagery + subtle labels above the radar layer
+function addBasemap(m){
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    attribution:'Imagery &copy; <a href="https://www.esri.com/">Esri</a> &copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/">CARTO</a> · radar <a href="https://www.rainviewer.com/">RainViewer</a> · weather <a href="https://open-meteo.com/">Open-Meteo</a>',
+    maxZoom:19, className:"satellite-dim",
+  }).addTo(m);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png", {
+    subdomains:"abcd", maxZoom:19, zIndex:450, pane:"overlayPane",
+  }).addTo(m);
+}
+addBasemap(map);
+
+if(places.length){
+  map.fitBounds(L.latLngBounds(places.map(p=>[p.lat,p.lon])).pad(0.35), {maxZoom:8});
+}else{
+  map.setView([35, 15], 3);
+}
+
+/* ================= radar ================= */
+const radar = {
+  host:null, frames:[],
+  idx:-1, live:true, playing:false, playTimer:null,
+  lastSync:0, nextSync:Date.now() + RADAR_SYNC_MS, ok:true,
+};
+
+// a "radar view" keeps one map's frame layers in sync; the main map and every
+// split panel each own one, and the timeline drives them all together
+function createRadarView(m){
+  const layers = new Map();
+  return {
+    ensure(frame){
+      let l = layers.get(frame.path);
+      if(!l){
+        // RainViewer serves real data only up to tile-zoom 7 (an error tile above);
+        // request 512px tiles at z-1 and let Leaflet upscale past map-zoom 8
+        l = L.tileLayer(`${radar.host}${frame.path}/512/{z}/{x}/{y}/2/1_1.png`, {
+          opacity:0, zIndex:400, tileSize:512, zoomOffset:-1, maxNativeZoom:8, maxZoom:19,
+        });
+        l.addTo(m);
+        layers.set(frame.path, l);
+      }
+      return l;
+    },
+    show(frame, next){
+      this.ensure(frame).setOpacity(RADAR_OPACITY);
+      for(const [path, l] of layers) if(path !== frame.path) l.setOpacity(0);
+      if(next) this.ensure(next); // preload upcoming frame
+    },
+    prune(keep){
+      for(const [path, l] of layers)
+        if(!keep.has(path)){ m.removeLayer(l); layers.delete(path); }
+    },
+  };
+}
+const mainRadarView = createRadarView(map);
+let radarViews = [mainRadarView];
+
+const scrubber   = document.getElementById("scrubber");
+const playBtn    = document.getElementById("playBtn");
+const liveBtn    = document.getElementById("liveBtn");
+const frameTimeEl= document.getElementById("frameTime");
+const frameKindEl= document.getElementById("frameKind");
+const tlStart    = document.getElementById("tlStart");
+const tlEnd      = document.getElementById("tlEnd");
+
+async function syncRadar(){
+  try{
+    const res = await fetch("https://api.rainviewer.com/public/weather-maps.json", {cache:"no-store"});
+    const data = await res.json();
+    const frames = [
+      ...data.radar.past.map(f => ({...f, kind:"past"})),
+      ...(data.radar.nowcast || []).map(f => ({...f, kind:"nowcast"})),
+    ];
+    // drop layers for frames that expired
+    const keep = new Set(frames.map(f=>f.path));
+    radar.host = data.host;
+    for(const v of radarViews) v.prune(keep);
+    radar.frames = frames;
+    radar.ok = true;
+    radar.lastSync = Date.now();
+
+    scrubber.max = Math.max(0, frames.length - 1);
+    if(frames.length){
+      tlStart.textContent = fmtTime(frames[0].time * 1000);
+      tlEnd.textContent   = fmtTime(frames[frames.length-1].time * 1000);
+    }
+    if(radar.live || radar.idx >= frames.length) showFrame(latestPastIdx());
+    else showFrame(radar.idx);
+    document.getElementById("radarStamp").textContent =
+      frames.length ? "radar " + fmtTime(frames[latestPastIdx()].time * 1000) : "radar --:--";
+    sampleRadar();
+  }catch(err){
+    radar.ok = false;
+    console.warn("radar sync failed", err);
+  }
+  radar.nextSync = Date.now() + RADAR_SYNC_MS;
+}
+
+function latestPastIdx(){
+  for(let i = radar.frames.length - 1; i >= 0; i--)
+    if(radar.frames[i].kind === "past") return i;
+  return radar.frames.length - 1;
+}
+
+function showFrame(i){
+  if(!radar.frames.length) return;
+  i = Math.max(0, Math.min(i, radar.frames.length - 1));
+  const frame = radar.frames[i];
+  const next = radar.frames[i + 1];
+  for(const v of radarViews) v.show(frame, next);
+  radar.idx = i;
+  scrubber.value = i;
+  frameTimeEl.textContent = fmtTime(frame.time * 1000);
+  if(frame.kind === "nowcast"){
+    frameKindEl.textContent = "FORECAST";
+  }else if(radar.live){
+    const latest = radar.frames[latestPastIdx()].time;
+    const mins = Math.round((latest - frame.time) / 60);
+    frameKindEl.textContent = mins > 0 ? `−${mins} MIN` : "LIVE";
+  }else{
+    frameKindEl.textContent = "";
+  }
+  liveBtn.classList.toggle("live-on", radar.live);
+}
+
+function goLive(){
+  stopPlay();
+  radar.live = true;
+  liveSweepPos = 0; // respond with one sweep, then rest
+  showFrame(latestPastIdx());
+}
+
+// LIVE mode: sweep the last ~30 min (4 frames at 10-min steps) once, then rest
+// on the live frame for 30 s before the next sweep — motion without a map that
+// never sits still. New frames join automatically as they're published.
+const LIVE_WINDOW_FRAMES = 4;
+const LIVE_STEP_MS = 700;
+const LIVE_REST_MS = 30_000;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let liveSweepPos = 0;    // offset within the current sweep; -1 = resting on live
+let liveRestUntil = 0;
+setInterval(() => {
+  if(!radar.live || radar.playing || reducedMotion || !radar.frames.length) return;
+  const end = latestPastIdx();
+  const start = Math.max(0, end - (LIVE_WINDOW_FRAMES - 1));
+  if(liveSweepPos < 0){
+    if(Date.now() < liveRestUntil) return;
+    liveSweepPos = 0;
+  }
+  const idx = Math.min(start + liveSweepPos, end);
+  showFrame(idx);
+  if(idx >= end){
+    liveSweepPos = -1;
+    liveRestUntil = Date.now() + LIVE_REST_MS;
+  }else{
+    liveSweepPos++;
+  }
+}, LIVE_STEP_MS);
+function stopPlay(){
+  radar.playing = false;
+  clearInterval(radar.playTimer);
+  playBtn.textContent = "▶";
+  playBtn.setAttribute("aria-label","Play radar loop");
+}
+playBtn.addEventListener("click", () => {
+  if(radar.playing){ stopPlay(); return; }
+  radar.playing = true; radar.live = false;
+  liveBtn.classList.remove("live-on");
+  playBtn.textContent = "⏸";
+  playBtn.setAttribute("aria-label","Pause radar loop");
+  radar.playTimer = setInterval(() => {
+    showFrame((radar.idx + 1) % radar.frames.length);
+  }, 550);
+});
+liveBtn.addEventListener("click", goLive);
+scrubber.addEventListener("input", () => {
+  stopPlay();
+  radar.live = false;
+  showFrame(+scrubber.value);
+});
+
+/* ================= weather ================= */
+function rainStatus(w, rw){
+  // model rate (mm in last 15 min → mm/h) + WMO code, cross-checked against the
+  // radar pixel at the pin (rw) — convective showers the model misses still show
+  const rate = (w?.precip || 0) * 4;
+  const code = w?.code || 0;
+  const wet = x => ({...x, wet:true});
+  if([95,96,99].includes(code))        return wet({label:"STORM",   color:"var(--alert)",  rate});
+  if(code >= 71 && code <= 77 || code===85 || code===86)
+                                       return wet({label:"SNOW",    color:"var(--accent-soft)", rate});
+  if(rate >= 4)                        return wet({label:"HEAVY RAIN", color:"var(--alert)", rate});
+  if(rate >= 1)                        return wet({label:"RAINING", color:"var(--accent)", rate});
+  if(rate > 0 || [51,53,55,61,80].includes(code))
+                                       return wet({label:"DRIZZLE", color:"var(--accent-soft)", rate});
+  if(rw?.wet)                          return {label:"RAINING", color:"var(--accent)", rate:0, radar:true, wet:true};
+  return {label:"DRY", color:"var(--muted)", rate:0, wet:false};
+}
+
+function wxIcon(code, isDay){
+  if([95,96,99].includes(code))            return "⛈️";
+  if(code >= 71 && code <= 77 || code===85 || code===86) return "🌨️";
+  if(code >= 61 && code <= 67 || code===81 || code===82) return "🌧️";
+  if(code >= 51 && code <= 57 || code===80) return "🌦️";
+  if(code === 45 || code === 48)            return "🌫️";
+  if(code === 3)                            return "☁️";
+  if(code === 2)                            return isDay ? "⛅" : "☁️";
+  if(code === 1)                            return isDay ? "🌤️" : "🌙";
+  return isDay ? "☀️" : "🌙";
+}
+
+function statusFor(p){
+  const w = weather[p.id];
+  const hasW = w && !w.error && w.temp !== undefined;
+  const rw = radarWet[p.id];
+  if(!hasW && !rw) return null;
+  return rainStatus(hasW ? w : null, rw);
+}
+
+function outlook(w, rw){
+  // scan the 15-minutely forecast for the next change
+  if(!w.times) return "";
+  const now = Date.now();
+  const slots = w.times.map((t,i)=>({t:new Date(t + (w.utcOffset||"")).getTime(), mm:w.mm[i]}))
+                       .filter(s => s.t >= now - 15*60_000);
+  if(!slots.length) return "";
+  const s = rainStatus(w, rw);
+  if(s.radar){
+    const wet = slots.find(x => x.mm >= 0.1);
+    return wet ? `on radar now — model expects more around <b>${fmtTime(wet.t)}</b>`
+               : "on radar now — the forecast model doesn't see it yet";
+  }
+  if(s.rate > 0){
+    const dry = slots.find(x => x.mm < 0.1);
+    return dry ? `clearing around <b>${fmtTime(dry.t)}</b>` : "rain continues for the next 4 h";
+  }
+  const wetSlot = slots.find(x => x.mm >= 0.1);
+  return wetSlot ? `rain expected around <b>${fmtTime(wetSlot.t)}</b>` : "no rain expected in the next 4 h";
+}
+
+/* ================= radar pin sampling ================= */
+// reads the latest radar frame's pixels at each pin: alpha > 0 = precipitation.
+// catches convective rain that forecast models miss entirely
+const radarWet = {}; // id -> {wet, at}
+
+function tilePixel(lat, lon, z){
+  const n = 2 ** z * 256;
+  const wx = (lon + 180) / 360 * n;
+  const latR = lat * Math.PI / 180;
+  const wy = (1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2 * n;
+  return {tx:Math.floor(wx/256), ty:Math.floor(wy/256), px:Math.floor(wx%256), py:Math.floor(wy%256)};
+}
+
+async function sampleRadar(){
+  if(!radar.frames.length || !places.length) return;
+  const frame = radar.frames[latestPastIdx()];
+  const Z = 7; // ~1.2 km per pixel — the finest real radar data
+  const groups = {};
+  for(const p of places){
+    const t = tilePixel(p.lat, p.lon, Z);
+    const key = t.tx + "/" + t.ty;
+    (groups[key] ||= {t, pts:[]}).pts.push({p, px:t.px, py:t.py});
+  }
+  await Promise.all(Object.values(groups).map(g => new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try{
+        const c = document.createElement("canvas");
+        c.width = c.height = 256;
+        const ctx = c.getContext("2d", {willReadFrequently:true});
+        ctx.drawImage(img, 0, 0);
+        for(const {p, px, py} of g.pts){
+          // 3x3 window: wet needs >=3 hits, so a lone noisy pixel doesn't count
+          const d = ctx.getImageData(Math.max(px-1,0), Math.max(py-1,0), 3, 3).data;
+          let hits = 0;
+          for(let i=3; i<d.length; i+=4) if(d[i] > 0) hits++;
+          radarWet[p.id] = {wet: hits >= 3, at: frame.time};
+        }
+      }catch(err){ console.warn("radar sampling unavailable", err); }
+      resolve();
+    };
+    img.onerror = resolve;
+    img.src = `${radar.host}${frame.path}/256/${Z}/${g.t.tx}/${g.t.ty}/2/1_1.png`;
+  })));
+  renderCards();
+  renderMarkers();
+}
+
+async function fetchWeather(p){
+  const url = "https://api.open-meteo.com/v1/forecast" +
+    `?latitude=${p.lat}&longitude=${p.lon}` +
+    "&current=temperature_2m,precipitation,weather_code,is_day" +
+    "&minutely_15=precipitation&forecast_minutely_15=16&timezone=auto";
+  try{
+    const d = await (await fetch(url, {cache:"no-store"})).json();
+    const off = d.utc_offset_seconds || 0;
+    weather[p.id] = {
+      temp: d.current.temperature_2m,
+      precip: d.current.precipitation,
+      code: d.current.weather_code,
+      isDay: d.current.is_day !== 0,
+      tz: d.timezone,
+      // convert location-local iso times to epoch using the returned utc offset
+      times: d.minutely_15.time.map(t => t), mm: d.minutely_15.precipitation,
+      utcOffset: (off >= 0 ? "+" : "-") + String(Math.floor(Math.abs(off)/3600)).padStart(2,"0") + ":" + String(Math.floor(Math.abs(off)%3600/60)).padStart(2,"0"),
+      at: Date.now(), error:false,
+    };
+  }catch(err){
+    weather[p.id] = {...(weather[p.id]||{}), error:true};
+    console.warn("weather fetch failed for", p.place, err);
+  }
+}
+
+async function syncWeather(ids){
+  const targets = ids ? places.filter(p => ids.includes(p.id)) : places;
+  await Promise.all(targets.map(fetchWeather));
+  renderCards();
+  renderMarkers();
+}
+
+/* ================= cards ================= */
+const cardsEl = document.getElementById("cards");
+
+function stripHTML(w){
+  if(!w?.mm) return "";
+  const cells = w.mm.slice(0,16).map((mm,i) => {
+    const h = mm <= 0 ? 0 : Math.max(3, Math.round(Math.min(mm,3)/3 * 25));
+    const t = w.times?.[i] ? w.times[i].slice(11,16) : "";
+    return `<i class="${mm<=0?"zero":""}" style="height:${h||2}px" title="${t} · ${mm.toFixed(1)} mm"></i>`;
+  }).join("");
+  return `<div class="strip" title="Precipitation, next 4 h (15-min steps, local time)">${cells}</div>
+          <div class="strip-scale"><span>now</span><span>+2 h</span><span>+4 h</span></div>`;
+}
+
+function renderCards(){
+  if(!places.length){
+    cardsEl.innerHTML = `<div class="empty">
+      <strong>No one on the radar yet.</strong><br>
+      Search above for the towns where your family and friends live —
+      each place gets a pin on the map and a live rain card here.</div>`;
+    return;
+  }
+  cardsEl.innerHTML = places.map(p => {
+    const w = weather[p.id];
+    const hasW = w && !w.error && w.temp !== undefined;
+    const s = statusFor(p);
+    const color = PIN_COLORS[p.colorIdx % PIN_COLORS.length];
+    const initial = esc((p.name || p.place).trim().charAt(0).toUpperCase());
+    const img = p.img ? `;background-image:url('${esc(p.img)}')` : "";
+    return `<div class="card ${s?.wet ? "raining" : ""}" data-id="${p.id}">
+      <div class="card-top">
+        <div class="avatar ${p.img ? "img" : ""}" style="background-color:${color}${img}">${initial}</div>
+        <div class="who">
+          <div class="name" data-name>${esc(p.name || p.place)}</div>
+          <div class="place">${esc(p.place)}</div>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" data-act="edit" title="Rename" aria-label="Rename">✎</button>
+          <button class="icon-btn" data-act="del" title="Remove" aria-label="Remove">✕</button>
+        </div>
+      </div>
+      ${s ? `
+      <div class="status-row">
+        <span class="status-chip" style="color:${s.color}"><span class="sdot" style="background:${s.color}"></span>${s.label}</span>
+        <span class="status-rate">${s.rate > 0 ? s.rate.toFixed(1) + " mm/h" : (s.radar ? "on radar" : "")}</span>
+        <span class="status-temp">${hasW ? `${wxIcon(w.code, w.isDay)} ${Math.round(w.temp)}°C · <span data-tz="${esc(w.tz)}">${localTime(w.tz)}</span>` : ""}</span>
+      </div>` : ""}
+      ${hasW ? `
+      <div class="outlook">${outlook(w, radarWet[p.id])}</div>
+      ${stripHTML(w)}
+      <div class="stamp" data-ago data-at="${w.at}">updated just now</div>`
+      : w?.error
+        ? `<div class="outlook">Couldn't reach the weather service — retrying on next sync.</div>`
+        : `<div class="outlook">Loading current conditions…</div>`}
+    </div>`;
+  }).join("");
+}
+
+cardsEl.addEventListener("click", e => {
+  const card = e.target.closest(".card");
+  if(!card) return;
+  const id = card.dataset.id;
+  const p = places.find(x => x.id === id);
+  if(!p) return;
+
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if(act === "del"){
+    if(confirm(`Remove ${p.name || p.place}?`)){
+      places = places.filter(x => x.id !== id);
+      savePlaces();
+      if(markers[id]){ map.removeLayer(markers[id]); delete markers[id]; }
+      delete weather[id];
+      delete radarWet[id];
+      renderCards();
+      if(viewMode === "split") buildSplit();
+    }
+    return;
+  }
+  if(act === "edit"){ startRename(card, p); return; }
+  if(e.target.closest("input")) return;
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 9), {duration:1.1});
+  markers[id]?.openPopup();
+});
+
+function startRename(card, p){
+  const nameEl = card.querySelector("[data-name]");
+  nameEl.innerHTML = `<input type="text" value="${esc(p.name || "")}" placeholder="e.g. Mom, Petr, the Nováks">`;
+  const input = nameEl.querySelector("input");
+  input.focus(); input.select();
+  let done = false;
+  const commit = () => {
+    if(done) return;
+    done = true;
+    p.name = input.value.trim() || p.place;
+    savePlaces(); renderCards(); renderMarkers();
+  };
+  input.addEventListener("keydown", ev => {
+    if(ev.key === "Enter") commit();
+    if(ev.key === "Escape"){ done = true; renderCards(); }
+  });
+  input.addEventListener("blur", commit);
+  input.addEventListener("click", ev => ev.stopPropagation());
+}
+
+/* ================= markers ================= */
+function pinIcon(p){
+  const raining = !!statusFor(p)?.wet;
+  const color = PIN_COLORS[p.colorIdx % PIN_COLORS.length];
+  const initial = esc((p.name || p.place).trim().charAt(0).toUpperCase());
+  const img = p.img ? `;background-image:url('${esc(p.img)}')` : "";
+  const border = p.img ? color : "rgba(233,238,246,.9)";
+  const html = `<div class="pin ${raining ? "raining" : ""} ${p.img ? "img" : ""}"
+    style="background-color:${color}; border-color:${border}${img}">${initial}</div>`;
+  return L.divIcon({className:"", html, iconSize:[30,30], iconAnchor:[15,15], popupAnchor:[0,-16]});
+}
+
+function renderMarkers(){
+  for(const p of places){
+    const w = weather[p.id];
+    const hasW = w && !w.error && w.temp !== undefined;
+    const icon = pinIcon(p);
+    const s = statusFor(p);
+    const popup = `<b>${esc(p.name || p.place)}</b><br>${esc(p.place)}` +
+      (s ? `<br><span style="font-family:var(--mono);font-size:12px;color:${s.color}">${s.label}${s.rate>0 ? " · " + s.rate.toFixed(1) + " mm/h" : (s.radar ? " · on radar" : "")}</span>${hasW ? ` · ${wxIcon(w.code, w.isDay)} ${Math.round(w.temp)}°C · ${localTime(w.tz)}` : ""}` : "");
+    if(markers[p.id]){
+      markers[p.id].setIcon(icon).setLatLng([p.lat, p.lon]).setPopupContent(popup);
+    }else{
+      markers[p.id] = L.marker([p.lat, p.lon], {icon}).addTo(map).bindPopup(popup);
+    }
+    splitMaps[p.id]?.pin.setIcon(icon);
+  }
+  updateSplitChips();
+}
+
+/* ================= place images (Wikipedia, keyless) ================= */
+async function fetchPlaceImage(p){
+  if(p.img || p.imgTried) return;
+  try{
+    // 1) the city's own article, verified by distance so "Springfield" can't
+    //    resolve to the wrong Springfield
+    const name = p.place.split(",")[0].trim();
+    try{
+      const d = await (await fetch(
+        "https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(name)
+      )).json();
+      const c = d.coordinates;
+      const near = c && Math.abs(c.lat - p.lat) < 0.7 && Math.abs(c.lon - p.lon) < 0.7;
+      if(d.thumbnail?.source && near) p.img = d.thumbnail.source;
+    }catch{ /* fall through to geosearch */ }
+
+    // 2) fallback: nearest geotagged article with a photo (usually a landmark)
+    if(!p.img){
+      const url = "https://en.wikipedia.org/w/api.php?action=query&generator=geosearch" +
+        `&ggscoord=${p.lat}%7C${p.lon}&ggsradius=10000&ggslimit=5` +
+        "&prop=pageimages&pithumbsize=160&format=json&origin=*";
+      const d = await (await fetch(url)).json();
+      const pages = Object.values(d.query?.pages || {})
+        .filter(pg => pg.thumbnail?.source)
+        .sort((a,b) => (a.index || 99) - (b.index || 99));
+      if(pages[0]) p.img = pages[0].thumbnail.source;
+    }
+    p.imgTried = true;
+    savePlaces();
+    if(p.img){ renderCards(); renderMarkers(); }
+  }catch(err){
+    console.warn("place image lookup failed for", p.place, err); // retry next session
+  }
+}
+
+/* ================= split view ================= */
+const splitEl = document.getElementById("split");
+const mapEl = document.getElementById("map");
+let viewMode = localStorage.getItem("rainwatch:view") || "map";
+let splitMaps = {}; // id -> {map, view, pin}
+
+function splitCols(n){
+  if(n <= 1) return 1;
+  if(n <= 4) return 2;
+  if(n <= 9) return 3;
+  return 4;
+}
+
+function panelStatusHTML(p){
+  const w = weather[p.id];
+  const hasW = w && !w.error && w.temp !== undefined;
+  const s = statusFor(p);
+  return s
+    ? `<span class="pstat" style="color:${s.color}">${s.label}${s.rate > 0 ? " " + s.rate.toFixed(1) + " mm/h" : ""}</span>` +
+      (hasW ? `<span class="pstat">${wxIcon(w.code, w.isDay)} ${Math.round(w.temp)}°C</span><span class="pstat" data-tz="${esc(w.tz)}">${localTime(w.tz)}</span>` : "")
+    : `<span class="pstat">…</span>`;
+}
+
+function panelLabelHTML(p){
+  const color = PIN_COLORS[p.colorIdx % PIN_COLORS.length];
+  return `<span class="pdot" style="background:${color}"></span>
+    <span class="pname">${esc(p.name || p.place)}</span>${panelStatusHTML(p)}`;
+}
+
+function updateSplitChips(){
+  for(const p of places){
+    const label = splitEl.querySelector(`.panel[data-id="${p.id}"] .plabel`);
+    if(label) label.innerHTML = panelLabelHTML(p);
+  }
+}
+
+function buildSplit(){
+  destroySplit();
+  splitEl.innerHTML = "";
+  if(!places.length){
+    splitEl.style.gridTemplateColumns = "1fr";
+    splitEl.innerHTML = `<div class="split-empty">Add the places where your people live<br>in the sidebar — each gets its own radar panel here.</div>`;
+    return;
+  }
+  splitEl.style.gridTemplateColumns = `repeat(${splitCols(places.length)}, 1fr)`;
+  for(const p of places){
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    panel.dataset.id = p.id;
+    panel.innerHTML = `
+      <div class="pmap" id="pm-${p.id}"></div>
+      <div class="plabel" title="Recenter">${panelLabelHTML(p)}</div>
+      <button class="pexpand" title="Open in full map" aria-label="Open in full map">⤢</button>`;
+    splitEl.appendChild(panel);
+  }
+  const credit = document.createElement("div");
+  credit.className = "split-credit";
+  credit.textContent = "© OSM · CARTO · RainViewer · Open-Meteo";
+  splitEl.appendChild(credit);
+
+  for(const p of places){
+    const m = L.map("pm-" + p.id, {zoomControl:false, attributionControl:false});
+    m.setView([p.lat, p.lon], p.zoom || 8);
+    addBasemap(m);
+    const pin = L.marker([p.lat, p.lon], {icon: pinIcon(p), interactive:false}).addTo(m);
+    const view = createRadarView(m);
+    radarViews.push(view);
+    if(radar.frames.length && radar.idx >= 0)
+      view.show(radar.frames[radar.idx], radar.frames[radar.idx + 1]);
+    m.on("zoomend", () => { p.zoom = m.getZoom(); savePlaces(); });
+    splitMaps[p.id] = {map:m, view, pin};
+
+    const panel = splitEl.querySelector(`.panel[data-id="${p.id}"]`);
+    panel.querySelector(".plabel").addEventListener("click", () =>
+      m.setView([p.lat, p.lon], p.zoom || 8));
+    panel.querySelector(".pexpand").addEventListener("click", () => {
+      setView("map");
+      map.setView([p.lat, p.lon], Math.max(map.getZoom(), 8));
+    });
+  }
+}
+
+function destroySplit(){
+  for(const id in splitMaps){
+    radarViews = radarViews.filter(v => v !== splitMaps[id].view);
+    splitMaps[id].map.remove();
+  }
+  splitMaps = {};
+}
+
+function setView(v){
+  viewMode = v;
+  localStorage.setItem("rainwatch:view", v);
+  document.getElementById("viewMapBtn").classList.toggle("on", v === "map");
+  document.getElementById("viewSplitBtn").classList.toggle("on", v === "split");
+  splitEl.classList.toggle("on", v === "split");
+  if(v === "split"){
+    buildSplit();
+  }else{
+    destroySplit();
+    splitEl.innerHTML = "";
+    setTimeout(() => map.invalidateSize(), 50);
+  }
+}
+document.getElementById("viewMapBtn").addEventListener("click", () => setView("map"));
+document.getElementById("viewSplitBtn").addEventListener("click", () => setView("split"));
+
+/* ================= search / add ================= */
+const searchInput = document.getElementById("searchInput");
+const resultsEl = document.getElementById("searchResults");
+let searchTimer = null;
+
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = searchInput.value.trim();
+  if(q.length < 2){ resultsEl.classList.remove("open"); return; }
+  searchTimer = setTimeout(() => runSearch(q), 300);
+});
+searchInput.addEventListener("keydown", e => {
+  if(e.key === "Escape"){ resultsEl.classList.remove("open"); }
+  if(e.key === "ArrowDown"){ resultsEl.querySelector("button")?.focus(); e.preventDefault(); }
+});
+document.addEventListener("click", e => {
+  if(!e.target.closest(".search")) resultsEl.classList.remove("open");
+});
+
+async function runSearch(q){
+  try{
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
+    const d = await (await fetch(url)).json();
+    const hits = d.results || [];
+    resultsEl.innerHTML = hits.length
+      ? hits.map((r,i) => `<button role="option" data-i="${i}">${esc(r.name)}<span class="where">${esc([r.admin1, r.country].filter(Boolean).join(", "))}</span></button>`).join("")
+      : `<div class="none">No places found for “${esc(q)}”.</div>`;
+    resultsEl.classList.add("open");
+    resultsEl.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => addPlace(hits[+btn.dataset.i]));
+    });
+  }catch(err){
+    resultsEl.innerHTML = `<div class="none">Search is unreachable — check your connection.</div>`;
+    resultsEl.classList.add("open");
+  }
+}
+
+function addPlace(r){
+  resultsEl.classList.remove("open");
+  searchInput.value = "";
+  const p = {
+    id: uid(),
+    name: "",                       // person label; filled in by rename below
+    place: [r.name, r.admin1, r.country_code?.toUpperCase()].filter(Boolean).join(", "),
+    lat: r.latitude, lon: r.longitude,
+    colorIdx: nextColorIdx(),
+  };
+  places.push(p);
+  savePlaces();
+  renderCards();
+  renderMarkers();
+  if(viewMode === "split") buildSplit();
+  fetchPlaceImage(p);
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 8), {duration:1.2});
+  syncWeather([p.id]);
+  sampleRadar();
+  // open rename immediately so the card gets the person's name
+  const card = cardsEl.querySelector(`.card[data-id="${p.id}"]`);
+  if(card) startRename(card, p);
+}
+
+/* ================= tickers & lifecycle ================= */
+setInterval(syncRadar, RADAR_SYNC_MS);
+setInterval(() => syncWeather(), WEATHER_SYNC_MS);
+
+const RING_C = 34.56; // circumference of the LIVE progress ring
+const ringSvg = document.getElementById("liveRing");
+const ringFg  = document.getElementById("liveRingFg");
+
+setInterval(() => {
+  // header countdown + freshness dot
+  const s = Math.max(0, Math.round((radar.nextSync - Date.now()) / 1000));
+  document.getElementById("syncCountdown").textContent = `sync ${s}s`;
+  document.getElementById("syncDot").classList.toggle("stale", !radar.ok);
+  // LIVE ring: fills during the rest, completes when the next sweep starts
+  if(radar.live && !radar.playing && !reducedMotion && radar.frames.length){
+    if(liveSweepPos < 0){
+      const left = Math.max(0, liveRestUntil - Date.now());
+      const frac = Math.min(1, 1 - left / LIVE_REST_MS);
+      ringFg.style.strokeDashoffset = (RING_C * (1 - frac)).toFixed(2);
+      ringSvg.classList.remove("sweep");
+      liveBtn.title = `Next radar sweep in ${Math.ceil(left / 1000)}s`;
+    }else{
+      ringFg.style.strokeDashoffset = "0";
+      ringSvg.classList.add("sweep");
+      liveBtn.title = "Sweeping the last 30 minutes";
+    }
+  }else{
+    ringFg.style.strokeDashoffset = RING_C;
+    ringSvg.classList.remove("sweep");
+    liveBtn.title = "Follow the newest radar";
+  }
+  // local clocks at each location
+  document.querySelectorAll("[data-tz]").forEach(el => {
+    el.textContent = localTime(el.dataset.tz);
+  });
+  // per-card "updated X ago" stamps
+  document.querySelectorAll("[data-ago]").forEach(el => {
+    const age = Math.round((Date.now() - +el.dataset.at) / 1000);
+    el.textContent = age < 10 ? "updated just now"
+      : age < 90 ? `updated ${age}s ago`
+      : `updated ${Math.round(age/60)} min ago`;
+  });
+}, 1000);
+
+// whenever the tab becomes visible again, pull the freshest data immediately
+document.addEventListener("visibilitychange", () => {
+  if(document.visibilityState === "visible"){ syncRadar(); syncWeather(); }
+});
+
+renderCards();
+setView(viewMode);
+syncRadar();
+syncWeather();
+places.forEach(fetchPlaceImage);
+</script>
+</body>
+</html>
