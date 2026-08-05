@@ -468,7 +468,8 @@ async function syncRadar(){
     radar.ok = false;
     console.warn("radar sync failed", err);
   }
-  radar.nextSync = Date.now() + RADAR_SYNC_MS;
+  // a failed sync retries quickly instead of waiting out the full minute
+  radar.nextSync = Date.now() + (radar.ok ? RADAR_SYNC_MS : 10_000);
 }
 
 function latestPastIdx(){
@@ -1105,7 +1106,10 @@ function addPlace(r){
 }
 
 /* ================= tickers & lifecycle ================= */
-setInterval(syncRadar, RADAR_SYNC_MS);
+(async function radarLoop(){
+  await syncRadar();
+  setTimeout(radarLoop, Math.max(1000, radar.nextSync - Date.now()));
+})();
 setInterval(() => syncWeather(), WEATHER_SYNC_MS);
 
 const RING_C = 34.56; // circumference of the LIVE progress ring
@@ -1155,7 +1159,6 @@ document.addEventListener("visibilitychange", () => {
 
 renderCards();
 setView(viewMode);
-syncRadar();
 syncWeather();
 places.forEach(fetchPlaceImage);
 </script>
