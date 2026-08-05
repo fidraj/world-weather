@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rainwatch — family &amp; friends rain radar</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌧️</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -108,6 +109,8 @@
   }
   .card:hover{border-color:var(--accent);}
   .card.raining{border-left:3px solid var(--accent);}
+  .card.dragging{opacity:.5;}
+  .card.drop-target{border-color:var(--accent); border-style:dashed;}
   .card-top{display:flex; align-items:center; gap:10px;}
   .avatar{
     width:34px; height:34px; border-radius:50%; flex:none;
@@ -208,12 +211,12 @@
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
   .plabel .pstat{white-space:nowrap; color:var(--ink-2);}
-  .pexpand{
-    position:absolute; top:8px; right:8px; z-index:800;
+  .pactions{position:absolute; top:8px; right:8px; z-index:800; display:flex; gap:4px;}
+  .pbtn{
     width:28px; height:28px; border-radius:8px; cursor:pointer;
     background:rgba(12,19,34,.88); border:1px solid var(--line); color:var(--ink-2);
   }
-  .pexpand:hover{color:var(--ink); border-color:var(--accent);}
+  .pbtn:hover{color:var(--ink); border-color:var(--accent);}
   .split-credit{
     position:absolute; bottom:2px; right:6px; z-index:800;
     font-size:9.5px; color:var(--muted);
@@ -399,6 +402,7 @@ const radar = {
 function createRadarView(m){
   const layers = new Map();
   return {
+    layers,
     ensure(frame){
       let l = layers.get(frame.path);
       if(!l){
@@ -497,7 +501,9 @@ function showFrame(i){
 function goLive(){
   stopPlay();
   radar.live = true;
-  liveSweepPos = 0; // respond with one sweep, then rest
+  liveSweepPos = -1;
+  liveRestUntil = Date.now() + 1_500; // sweep right after tiles warm up
+  warmSweep();
   showFrame(latestPastIdx());
 }
 
@@ -507,15 +513,48 @@ function goLive(){
 const LIVE_WINDOW_FRAMES = 4;
 const LIVE_STEP_MS = 700;
 const LIVE_REST_MS = 30_000;
+const LIVE_PRELOAD_MS = 5_000;   // start warming sweep tiles this long before the sweep
+const LIVE_MAX_WAIT_MS = 12_000; // give slow tiles this long, then sweep anyway
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let liveSweepPos = 0;    // offset within the current sweep; -1 = resting on live
-let liveRestUntil = 0;
+let liveSweepPos = -1;           // offset within the current sweep; -1 = resting on live
+let liveRestUntil = Date.now() + 3_000; // first sweep shortly after load, once tiles are warm
+let sweepWaitSince = 0;
+
+function sweepWindow(){
+  const end = latestPastIdx();
+  return {start: Math.max(0, end - (LIVE_WINDOW_FRAMES - 1)), end};
+}
+// create every sweep frame's layer ahead of time so its tiles download during the rest
+function warmSweep(){
+  if(!radar.frames.length || !radar.host) return;
+  const {start, end} = sweepWindow();
+  for(let i = start; i <= end; i++)
+    for(const v of radarViews) v.ensure(radar.frames[i]);
+}
+function sweepReady(){
+  const {start, end} = sweepWindow();
+  for(let i = start; i <= end; i++){
+    for(const v of radarViews){
+      const l = v.layers.get(radar.frames[i].path);
+      if(!l || l.isLoading()) return false;
+    }
+  }
+  return true;
+}
+
 setInterval(() => {
   if(!radar.live || radar.playing || reducedMotion || !radar.frames.length) return;
-  const end = latestPastIdx();
-  const start = Math.max(0, end - (LIVE_WINDOW_FRAMES - 1));
+  const {start, end} = sweepWindow();
   if(liveSweepPos < 0){
+    if(Date.now() < liveRestUntil - LIVE_PRELOAD_MS) return;
+    warmSweep();
     if(Date.now() < liveRestUntil) return;
+    // don't start a blank sweep — hold until the tiles are in (bounded)
+    if(!sweepReady() && (!sweepWaitSince || Date.now() - sweepWaitSince < LIVE_MAX_WAIT_MS)){
+      if(!sweepWaitSince) sweepWaitSince = Date.now();
+      return;
+    }
+    sweepWaitSince = 0;
     liveSweepPos = 0;
   }
   const idx = Math.min(start + liveSweepPos, end);
@@ -719,7 +758,7 @@ function renderCards(){
     const color = PIN_COLORS[p.colorIdx % PIN_COLORS.length];
     const initial = esc((p.name || p.place).trim().charAt(0).toUpperCase());
     const img = p.img ? `;background-image:url('${esc(p.img)}')` : "";
-    return `<div class="card ${s?.wet ? "raining" : ""}" data-id="${p.id}">
+    return `<div class="card ${s?.wet ? "raining" : ""}" data-id="${p.id}" draggable="true">
       <div class="card-top">
         <div class="avatar ${p.img ? "img" : ""}" style="background-color:${color}${img}">${initial}</div>
         <div class="who">
@@ -772,6 +811,42 @@ cardsEl.addEventListener("click", e => {
   if(e.target.closest("input")) return;
   map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 9), {duration:1.1});
   markers[id]?.openPopup();
+});
+
+// drag a card over another to reorder — the split view follows the same order
+let dragCardId = null;
+cardsEl.addEventListener("dragstart", e => {
+  const card = e.target.closest(".card");
+  if(!card) return;
+  dragCardId = card.dataset.id;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragCardId);
+  card.classList.add("dragging");
+});
+cardsEl.addEventListener("dragend", () => {
+  dragCardId = null;
+  cardsEl.querySelectorAll(".dragging, .drop-target")
+    .forEach(el => el.classList.remove("dragging", "drop-target"));
+});
+cardsEl.addEventListener("dragover", e => {
+  const card = e.target.closest(".card");
+  if(!card || !dragCardId || card.dataset.id === dragCardId) return;
+  e.preventDefault();
+  cardsEl.querySelectorAll(".drop-target").forEach(el => { if(el !== card) el.classList.remove("drop-target"); });
+  card.classList.add("drop-target");
+});
+cardsEl.addEventListener("drop", e => {
+  const card = e.target.closest(".card");
+  if(!card || !dragCardId) return;
+  e.preventDefault();
+  const from = places.findIndex(x => x.id === dragCardId);
+  const to = places.findIndex(x => x.id === card.dataset.id);
+  if(from < 0 || to < 0 || from === to) return;
+  const [moved] = places.splice(from, 1);
+  places.splice(to, 0, moved);
+  savePlaces();
+  renderCards();
+  if(viewMode === "split") buildSplit();
 });
 
 function startRename(card, p){
@@ -911,7 +986,9 @@ function buildSplit(){
     panel.innerHTML = `
       <div class="pmap" id="pm-${p.id}"></div>
       <div class="plabel" title="Recenter">${panelLabelHTML(p)}</div>
-      <button class="pexpand" title="Open in full map" aria-label="Open in full map">⤢</button>`;
+      <div class="pactions">
+        <button class="pbtn" data-expand title="Open in full map" aria-label="Open in full map">⤢</button>
+      </div>`;
     splitEl.appendChild(panel);
   }
   const credit = document.createElement("div");
@@ -934,7 +1011,7 @@ function buildSplit(){
     const panel = splitEl.querySelector(`.panel[data-id="${p.id}"]`);
     panel.querySelector(".plabel").addEventListener("click", () =>
       m.setView([p.lat, p.lon], p.zoom || 8));
-    panel.querySelector(".pexpand").addEventListener("click", () => {
+    panel.querySelector("[data-expand]").addEventListener("click", () => {
       setView("map");
       map.setView([p.lat, p.lon], Math.max(map.getZoom(), 8));
     });
