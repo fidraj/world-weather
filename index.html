@@ -158,7 +158,7 @@
 
   /* ---------- map ---------- */
   .mapwrap{position:relative; min-height:0;}
-  #map{position:absolute; inset:0; background:#0A101B;}
+  #map{position:absolute; inset:0; background:#0A101B; z-index:0;}
   .satellite-dim{filter:brightness(0.62) saturate(0.85);}
   .leaflet-container{font-family:var(--sans);}
   .leaflet-control-attribution{
@@ -1044,6 +1044,7 @@ function setView(v){
   document.getElementById("viewMapBtn").classList.toggle("on", v === "map");
   document.getElementById("viewSplitBtn").classList.toggle("on", v === "split");
   splitEl.classList.toggle("on", v === "split");
+  mapEl.style.visibility = v === "split" ? "hidden" : "";
   if(v === "split"){
     buildSplit();
   }else{
