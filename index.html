@@ -350,7 +350,7 @@
       <button id="viewMapBtn" class="on">MAP</button>
       <button id="viewSplitBtn">SPLIT</button>
     </div>
-    <button id="shareBtn" class="hbtn" data-tip="Copy a link that carries your whole list" aria-label="Copy share link">🔗</button>
+    <button id="shareBtn" class="hbtn" data-tip="Share with friends &amp; family — copies a link with all your places" aria-label="Copy share link">🔗</button>
     <button id="alertBtn" class="hbtn" data-tip="Rain alerts" aria-label="Toggle rain alerts">🔕</button>
     <div class="readout">
       <span><span class="dot" id="syncDot"></span><span id="radarStamp">radar --:--</span></span>
@@ -1027,37 +1027,84 @@ function renderMarkers(){
 }
 
 /* ================= place images (Wikipedia, keyless) ================= */
+const IMG_V = 2; // bump to re-fetch every photo after changing how they're picked
+
+// flags, coats of arms, seals and locator maps are SVG-derived — they say
+// nothing about what a place looks like, so a real photo is preferred
+function isPhotoURL(src){
+  const s = (src || "").toLowerCase();
+  return !!s && !s.includes(".svg") &&
+    !/(flag_|coat_of_arms|seal_of|locator|location_map|map_of|logo)/.test(s);
+}
+function wikiViews(pg){
+  return Object.values(pg.pageviews || {}).reduce((sum, v) => sum + (v || 0), 0);
+}
+function kmFrom(lat, lon, c){
+  return Math.hypot((c.lat - lat) * 111,
+                    (c.lon - lon) * 111 * Math.cos(lat * Math.PI / 180));
+}
+// pageviews rank candidates by fame — the signal that separates a city's
+// landmark from the anonymous office block that happens to sit closer
+const WIKI_PROPS = "&prop=coordinates%7Cpageimages%7Cpageviews&pithumbsize=400&pvipdays=14";
+async function wikiPages(query){
+  const d = await (await fetch(
+    "https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&" + query + WIKI_PROPS
+  )).json();
+  return Object.values(d.query?.pages || {});
+}
+
+// 1) the town's own article — its lead image is the shot that captures the
+//    place (skyline, montage, old town). Resolved by search rather than exact
+//    title, so "New York" reaches New York City instead of a disambiguation
+//    page, then verified by distance so the wrong Springfield can't win
+async function cityArticleImage(p){
+  const name = p.place.split(",")[0].trim();
+  // ggslimit stays small: Wikipedia only fills in pageviews for ~10 pages
+  const pages = await wikiPages(
+    `generator=search&gsrsearch=${encodeURIComponent(name)}&gsrlimit=5`);
+  let best = null;
+  for(const pg of pages){
+    const c = pg.coordinates?.[0], src = pg.thumbnail?.source;
+    if(!c || !isPhotoURL(src) || kmFrom(p.lat, p.lon, c) > 25) continue;
+    const views = wikiViews(pg);
+    if(!best || views > best.views) best = {views, src};
+  }
+  return best?.src;
+}
+
+// 2) villages and misspellings have no article of their own — fall back to the
+//    best-known sight nearby, fame damped by distance
+async function nearbySightImage(p){
+  const pages = await wikiPages(
+    `generator=geosearch&ggscoord=${p.lat}%7C${p.lon}&ggsradius=10000&ggslimit=10`);
+  let best = null;
+  for(const pg of pages){
+    const c = pg.coordinates?.[0], src = pg.thumbnail?.source;
+    if(!c || !isPhotoURL(src)) continue;
+    const score = wikiViews(pg) / (1 + kmFrom(p.lat, p.lon, c));
+    if(!best || score > best.score) best = {score, src};
+  }
+  return best?.src;
+}
+
 async function fetchPlaceImage(p){
+  if(p.imgV !== IMG_V){ p.img = undefined; p.imgTried = false; p.imgV = IMG_V; }
   if(p.img || p.imgTried) return;
   try{
-    // 1) the city's own article, verified by distance so "Springfield" can't
-    //    resolve to the wrong Springfield
-    const name = p.place.split(",")[0].trim();
-    try{
-      const d = await (await fetch(
-        "https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(name)
-      )).json();
-      const c = d.coordinates;
-      const near = c && Math.abs(c.lat - p.lat) < 0.7 && Math.abs(c.lon - p.lon) < 0.7;
-      if(d.thumbnail?.source && near) p.img = d.thumbnail.source;
-    }catch{ /* fall through to geosearch */ }
-
-    // 2) fallback: nearest geotagged article with a photo (usually a landmark)
-    if(!p.img){
-      const url = "https://en.wikipedia.org/w/api.php?action=query&generator=geosearch" +
-        `&ggscoord=${p.lat}%7C${p.lon}&ggsradius=10000&ggslimit=5` +
-        "&prop=pageimages&pithumbsize=160&format=json&origin=*";
-      const d = await (await fetch(url)).json();
-      const pages = Object.values(d.query?.pages || {})
-        .filter(pg => pg.thumbnail?.source)
-        .sort((a,b) => (a.index || 99) - (b.index || 99));
-      if(pages[0]) p.img = pages[0].thumbnail.source;
-    }
+    p.img = await cityArticleImage(p) || await nearbySightImage(p);
     p.imgTried = true;
     savePlaces();
     if(p.img){ renderCards(); renderMarkers(); }
   }catch(err){
     console.warn("place image lookup failed for", p.place, err); // retry next session
+  }
+}
+
+// one place at a time: a burst of parallel lookups trips Wikipedia's rate limit
+async function loadPlaceImages(){
+  for(const p of places){
+    await fetchPlaceImage(p);
+    await new Promise(r => setTimeout(r, 300));
   }
 }
 
@@ -1443,7 +1490,7 @@ window.addEventListener("resize", () => {
 renderCards();
 setView(viewMode);
 syncWeather();
-places.forEach(fetchPlaceImage);
+loadPlaceImages();
 </script>
 </body>
 </html>
