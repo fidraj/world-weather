@@ -309,13 +309,22 @@
   }
   @media (max-width:860px){
     body{overflow:auto;}
-    .app{grid-template-columns:minmax(0,1fr); grid-template-rows:52vh auto; grid-template-rows:55dvh auto;}
-    .mapwrap{order:0; min-height:52vh; min-height:55dvh;}
+    .app{grid-template-columns:minmax(0,1fr); grid-template-rows:58vh auto; grid-template-rows:60dvh auto;}
+    .mapwrap{order:0; min-height:58vh; min-height:60dvh;}
     aside{order:1; border-right:none; border-top:1px solid var(--line); max-height:none;}
     .cards{overflow:visible; padding-bottom:calc(12px + env(safe-area-inset-bottom));}
     .brand .tag{display:none;}
     /* 16px inputs stop iOS Safari from zooming the page on focus */
     .search input, .who .name input{font-size:16px;}
+    /* on a phone the floating timeline would cover the radar it controls,
+       so it sits below the map as its own strip instead */
+    .mapwrap{display:grid; grid-template-rows:minmax(0,1fr) auto;}
+    #map, .split{position:relative; inset:auto; grid-area:1/1; min-height:0;}
+    .timeline{
+      position:static; transform:none; width:auto; grid-area:2/1;
+      border-radius:0; border-left:none; border-right:none; border-bottom:none;
+      background:var(--panel); backdrop-filter:none; box-shadow:none;
+    }
   }
   @media (max-width:640px){
     header{padding:0 8px; gap:6px;}
@@ -324,12 +333,10 @@
     .viewtoggle button{padding:6px 8px; font-size:10px;}
     .hbtn{padding:4px 6px; font-size:13px;}
     #syncCountdown{display:none;}
-    .timeline{
-      bottom:calc(10px + env(safe-area-inset-bottom));
-      padding:8px 10px; gap:8px; width:calc(100% - 16px);
-    }
+    .timeline{padding:8px 10px; gap:8px;}
     .tl-btn{padding:6px 8px;}
     .frame-time{min-width:56px; font-size:11px;}
+    .leaflet-control-attribution{font-size:9px!important;}
     /* split-panel chips: keep the status word, drop temp + clock */
     .plabel .pstat ~ .pstat{display:none;}
   }
@@ -481,6 +488,8 @@ function localTime(tz){
 /* ================= map ================= */
 const map = L.map("map", {zoomControl:false, worldCopyJump:true});
 L.control.zoom({position:"topright"}).addTo(map);
+// drop the "Leaflet" prefix so the data credits fit on one line on a phone
+map.attributionControl.setPrefix("");
 // natural earth imagery + subtle labels above the radar layer
 function addBasemap(m){
   L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
