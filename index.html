@@ -72,6 +72,22 @@
   .hbtn:hover{color:var(--ink); border-color:var(--accent);}
   .hbtn.on{border-color:var(--accent); color:var(--accent-soft); background:color-mix(in srgb, var(--accent) 15%, transparent);}
 
+  /* ---------- tooltips ---------- */
+  [data-tip]{position:relative;}
+  [data-tip]::after{
+    content:attr(data-tip);
+    position:absolute; top:calc(100% + 8px); right:0;
+    background:var(--panel-2); color:var(--ink); border:1px solid var(--line);
+    padding:6px 10px; border-radius:8px; font-family:var(--sans); font-size:12px;
+    line-height:1.35; white-space:nowrap; pointer-events:none;
+    box-shadow:0 6px 18px rgba(0,0,0,.45); z-index:1500;
+    opacity:0; transform:translateY(-4px);
+    transition:opacity .15s, transform .15s;
+  }
+  [data-tip]:hover::after{opacity:1; transform:none; transition-delay:.35s;}
+  [data-tip]:focus-visible::after{opacity:1; transform:none;}
+  [data-tip].tip-now::after{opacity:1; transform:none; transition-delay:0s;}
+
   /* ---------- layout ---------- */
   .app{display:grid; grid-template-columns:340px 1fr; min-height:0;}
   aside{
@@ -334,8 +350,8 @@
       <button id="viewMapBtn" class="on">MAP</button>
       <button id="viewSplitBtn">SPLIT</button>
     </div>
-    <button id="shareBtn" class="hbtn" title="Copy a link that carries your whole list" aria-label="Copy share link">🔗</button>
-    <button id="alertBtn" class="hbtn" title="Rain alerts" aria-label="Toggle rain alerts">🔕</button>
+    <button id="shareBtn" class="hbtn" data-tip="Copy a link that carries your whole list" aria-label="Copy share link">🔗</button>
+    <button id="alertBtn" class="hbtn" data-tip="Rain alerts" aria-label="Toggle rain alerts">🔕</button>
     <div class="readout">
       <span><span class="dot" id="syncDot"></span><span id="radarStamp">radar --:--</span></span>
       <span id="syncCountdown">sync 60s</span>
@@ -349,7 +365,7 @@
       <div class="search-row">
         <input id="searchInput" type="text" autocomplete="off"
                placeholder="Add a place — city, town, village…" aria-label="Search for a place to add">
-        <button id="meBtn" class="me-btn" title="Add my location" aria-label="Add my location">📍</button>
+        <button id="meBtn" class="me-btn" data-tip="Add my location" aria-label="Add my location">📍</button>
       </div>
       <div class="results" id="searchResults" role="listbox"></div>
     </div>
@@ -1225,7 +1241,14 @@ shareBtn.addEventListener("click", async () => {
   try{
     await navigator.clipboard.writeText(url);
     shareBtn.textContent = "✓";
-    setTimeout(() => { shareBtn.textContent = "🔗"; }, 1600);
+    const tip = shareBtn.dataset.tip;
+    shareBtn.dataset.tip = "Link copied!";
+    shareBtn.classList.add("tip-now");
+    setTimeout(() => {
+      shareBtn.textContent = "🔗";
+      shareBtn.dataset.tip = tip;
+      shareBtn.classList.remove("tip-now");
+    }, 1600);
   }catch{
     prompt("Copy this link — it carries your whole list:", url);
   }
@@ -1245,7 +1268,7 @@ function renderAlertBtn(){
   if(!("Notification" in window)){ alertBtn.style.display = "none"; return; }
   alertBtn.textContent = alertsOn ? "🔔" : "🔕";
   alertBtn.classList.toggle("on", alertsOn);
-  alertBtn.title = alertsOn
+  alertBtn.dataset.tip = alertsOn
     ? "Rain alerts are on (while this tab is open) — click to turn off"
     : "Turn on rain alerts — get notified when rain starts at your places";
 }
