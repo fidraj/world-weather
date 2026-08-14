@@ -13,6 +13,10 @@ Open `index.html` in any browser — that's it. No build step, no server, no API
 - **Place images** — each pin and card avatar shows a photo of the place from Wikipedia (the city's article image, or the nearest landmark's), with the person's color as a ring; falls back to a colored initial when no photo exists.
 - **Person cards** — search for a town, name the card after the person, and it shows their current conditions from [Open-Meteo](https://open-meteo.com/): rain status, rate in mm/h, temperature, when rain is expected to start or clear, and a 4-hour precipitation strip in 15-minute steps.
 - **Always fresh** — radar re-syncs every 60 s, weather every 5 min, and both refresh immediately whenever the tab regains focus. The header shows the radar timestamp and the sync countdown.
+- **Rain alerts** — the 🔔 button in the header turns on browser notifications (while the tab is open): when rain starts at one of your places, and when the forecast expects rain there within ~30 minutes.
+- **Shareable link** — the 🔗 button copies a URL that carries your whole list, so you can open it on your phone or send it to the people you're watching. Opening such a link adds the shared places (with a confirmation if you already have your own).
+- **"Me" pin** — the 📍 button next to search adds your own location via browser geolocation (needs HTTPS); clicking it again later moves the pin to wherever you are now.
+- **Works on phones** — on narrow screens the map stacks above the cards, the split view caps at two columns, and the layout respects notches/safe areas.
 - **Persistent** — your places are saved in the browser's localStorage (per browser/device).
 
 ## Notes

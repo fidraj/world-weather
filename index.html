@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Rainwatch — family &amp; friends rain radar</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌧️</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -32,6 +32,9 @@
     background:var(--bg); color:var(--ink);
     font-family:var(--sans); font-size:15px;
     display:grid; grid-template-rows:56px 1fr; overflow:hidden;
+    /* minmax(0,…) stops wide content (e.g. the header row) from stretching
+       the page past the viewport on small screens */
+    grid-template-columns:minmax(0,1fr);
   }
 
   /* ---------- header ---------- */
@@ -62,6 +65,12 @@
   }
   .viewtoggle button.on{background:var(--accent); color:#fff; font-weight:600;}
   .viewtoggle button:not(.on):hover{color:var(--ink);}
+  .hbtn{
+    background:none; border:1px solid var(--line); border-radius:8px; flex:none;
+    color:var(--ink-2); cursor:pointer; font-size:14px; padding:5px 9px; line-height:1.3;
+  }
+  .hbtn:hover{color:var(--ink); border-color:var(--accent);}
+  .hbtn.on{border-color:var(--accent); color:var(--accent-soft); background:color-mix(in srgb, var(--accent) 15%, transparent);}
 
   /* ---------- layout ---------- */
   .app{display:grid; grid-template-columns:340px 1fr; min-height:0;}
@@ -72,11 +81,18 @@
 
   /* ---------- search ---------- */
   .search{padding:14px; border-bottom:1px solid var(--line); position:relative;}
+  .search-row{display:flex; gap:8px;}
   .search input{
-    width:100%; padding:10px 12px; border-radius:var(--radius);
+    flex:1; min-width:0; padding:10px 12px; border-radius:var(--radius);
     border:1px solid var(--line); background:var(--bg); color:var(--ink);
     font:inherit; font-size:14px; outline:none;
   }
+  .me-btn{
+    flex:none; width:42px; border-radius:var(--radius); cursor:pointer;
+    border:1px solid var(--line); background:var(--bg); font-size:16px; line-height:1;
+  }
+  .me-btn:hover{border-color:var(--accent);}
+  .me-btn:disabled{opacity:.5; cursor:wait;}
   .search input:focus{border-color:var(--accent);}
   .search input::placeholder{color:var(--muted);}
   .results{
@@ -277,11 +293,32 @@
   }
   @media (max-width:860px){
     body{overflow:auto;}
-    .app{grid-template-columns:1fr; grid-template-rows:52vh auto;}
-    .mapwrap{order:0; min-height:52vh;}
+    .app{grid-template-columns:minmax(0,1fr); grid-template-rows:52vh auto; grid-template-rows:55dvh auto;}
+    .mapwrap{order:0; min-height:52vh; min-height:55dvh;}
     aside{order:1; border-right:none; border-top:1px solid var(--line); max-height:none;}
-    .cards{overflow:visible;}
+    .cards{overflow:visible; padding-bottom:calc(12px + env(safe-area-inset-bottom));}
     .brand .tag{display:none;}
+    /* 16px inputs stop iOS Safari from zooming the page on focus */
+    .search input, .who .name input{font-size:16px;}
+  }
+  @media (max-width:640px){
+    header{padding:0 8px; gap:6px;}
+    .brand h1{font-size:14px; letter-spacing:.1em;}
+    .hright{gap:6px;}
+    .viewtoggle button{padding:6px 8px; font-size:10px;}
+    .hbtn{padding:4px 6px; font-size:13px;}
+    #syncCountdown{display:none;}
+    .timeline{
+      bottom:calc(10px + env(safe-area-inset-bottom));
+      padding:8px 10px; gap:8px; width:calc(100% - 16px);
+    }
+    .tl-btn{padding:6px 8px;}
+    .frame-time{min-width:56px; font-size:11px;}
+    /* split-panel chips: keep the status word, drop temp + clock */
+    .plabel .pstat ~ .pstat{display:none;}
+  }
+  @media (max-width:440px){
+    .readout{display:none;}
   }
 </style>
 </head>
@@ -297,6 +334,8 @@
       <button id="viewMapBtn" class="on">MAP</button>
       <button id="viewSplitBtn">SPLIT</button>
     </div>
+    <button id="shareBtn" class="hbtn" title="Copy a link that carries your whole list" aria-label="Copy share link">🔗</button>
+    <button id="alertBtn" class="hbtn" title="Rain alerts" aria-label="Toggle rain alerts">🔕</button>
     <div class="readout">
       <span><span class="dot" id="syncDot"></span><span id="radarStamp">radar --:--</span></span>
       <span id="syncCountdown">sync 60s</span>
@@ -307,8 +346,11 @@
 <div class="app">
   <aside>
     <div class="search">
-      <input id="searchInput" type="text" autocomplete="off"
-             placeholder="Add a place — city, town, village…" aria-label="Search for a place to add">
+      <div class="search-row">
+        <input id="searchInput" type="text" autocomplete="off"
+               placeholder="Add a place — city, town, village…" aria-label="Search for a place to add">
+        <button id="meBtn" class="me-btn" title="Add my location" aria-label="Add my location">📍</button>
+      </div>
       <div class="results" id="searchResults" role="listbox"></div>
     </div>
     <div class="cards" id="cards"></div>
@@ -370,6 +412,47 @@ function track(name){
   tracked.add(name);
   goatcounter.count({path: name, title: name, event: true});
 }
+
+/* ================= shareable link ================= */
+// #p=name,place,lat,lon,colorIdx;… — the URL carries the whole list, so the
+// same set of people opens on any device (localStorage is per-browser).
+// "," and ";" are safe separators: encodeURIComponent always escapes them
+function placesHash(){
+  return "p=" + places.map(p => [
+    encodeURIComponent(p.name || ""), encodeURIComponent(p.place),
+    p.lat.toFixed(4), p.lon.toFixed(4), p.colorIdx,
+  ].join(",")).join(";");
+}
+function importFromHash(){
+  const m = location.hash.match(/^#p=(.+)/);
+  if(!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const imported = m[1].split(";").map(s => {
+    try{
+      const f = s.split(",");
+      const lat = parseFloat(f[2]), lon = parseFloat(f[3]);
+      if(!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+      return {
+        name: decodeURIComponent(f[0] || ""),
+        place: decodeURIComponent(f[1] || "") || `${lat.toFixed(3)}°, ${lon.toFixed(3)}°`,
+        lat, lon,
+        colorIdx: (Math.abs(parseInt(f[4], 10)) || 0) % PIN_COLORS.length,
+      };
+    }catch{ return null; }
+  }).filter(Boolean);
+  // skip places already on the list (same spot within ~1 km)
+  const fresh = imported.filter(ip => !places.some(p =>
+    Math.abs(p.lat - ip.lat) < 0.01 && Math.abs(p.lon - ip.lon) < 0.01));
+  if(!fresh.length) return;
+  if(places.length && !confirm(
+    `This link shares ${fresh.length} place${fresh.length > 1 ? "s" : ""}: ` +
+    `${fresh.map(f => f.name || f.place).join(", ")}.\nAdd to your list?`)) return;
+  for(const f of fresh) places.push({id: uid(), ...f});
+  savePlaces();
+  track("link-import");
+}
+importFromHash();
+
 function fmtTime(x){
   const d = x instanceof Date ? x : new Date(x);
   return d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
@@ -615,7 +698,12 @@ function rainStatus(w, rw){
   if(rate >= 1)                        return wet({label:"RAINING", color:"var(--accent)", rate});
   if(rate > 0 || [51,53,55,61,80].includes(code))
                                        return wet({label:"DRIZZLE", color:"var(--accent-soft)", rate});
-  if(rw?.wet)                          return {label:"RAINING", color:"var(--accent)", rate:0, radar:true, wet:true};
+  if(rw?.wet){
+    // radar can't tell rain from snow — near/below freezing, call it snow
+    if(w && w.temp !== undefined && w.temp <= 1)
+      return wet({label:"SNOW", color:"var(--accent-soft)", rate:0, radar:true});
+    return wet({label:"RAINING", color:"var(--accent)", rate:0, radar:true});
+  }
   return {label:"DRY", color:"var(--muted)", rate:0, wet:false};
 }
 
@@ -631,10 +719,17 @@ function wxIcon(code, isDay){
   return isDay ? "☀️" : "🌙";
 }
 
+// ignore radar samples older than 30 min — if radar syncs die, a stale
+// "on radar" status must expire rather than linger (and false-trigger alerts)
+function freshRadarWet(id){
+  const rw = radarWet[id];
+  return rw && Date.now()/1000 - rw.at <= 1800 ? rw : null;
+}
+
 function statusFor(p){
   const w = weather[p.id];
   const hasW = w && !w.error && w.temp !== undefined;
-  const rw = radarWet[p.id];
+  const rw = freshRadarWet(p.id);
   if(!hasW && !rw) return null;
   return rainStatus(hasW ? w : null, rw);
 }
@@ -707,6 +802,7 @@ async function sampleRadar(){
   })));
   renderCards();
   renderMarkers();
+  checkAlerts();
 }
 
 async function fetchWeather(p){
@@ -739,6 +835,7 @@ async function syncWeather(ids){
   await Promise.all(targets.map(fetchWeather));
   renderCards();
   renderMarkers();
+  checkAlerts();
 }
 
 /* ================= cards ================= */
@@ -760,7 +857,8 @@ function renderCards(){
     cardsEl.innerHTML = `<div class="empty">
       <strong>No one on the radar yet.</strong><br>
       Search above for the towns where your family and friends live —
-      each place gets a pin on the map and a live rain card here.</div>`;
+      each place gets a pin on the map and a live rain card here.
+      Or tap 📍 to add your own spot.</div>`;
     return;
   }
   cardsEl.innerHTML = places.map(p => {
@@ -789,7 +887,7 @@ function renderCards(){
         <span class="status-temp">${hasW ? `${wxIcon(w.code, w.isDay)} ${Math.round(w.temp)}°C · <span data-tz="${esc(w.tz)}">${localTime(w.tz)}</span>` : ""}</span>
       </div>` : ""}
       ${hasW ? `
-      <div class="outlook">${outlook(w, radarWet[p.id])}</div>
+      <div class="outlook">${outlook(w, freshRadarWet(p.id))}</div>
       ${stripHTML(w)}
       <div class="stamp" data-ago data-at="${w.at}">updated just now</div>`
       : w?.error
@@ -814,6 +912,7 @@ cardsEl.addEventListener("click", e => {
       if(markers[id]){ map.removeLayer(markers[id]); delete markers[id]; }
       delete weather[id];
       delete radarWet[id];
+      delete alertState[id];
       renderCards();
       if(viewMode === "split") buildSplit();
     }
@@ -953,10 +1052,9 @@ let viewMode = localStorage.getItem("rainwatch:view") || "map";
 let splitMaps = {}; // id -> {map, view, pin}
 
 function splitCols(n){
-  if(n <= 1) return 1;
-  if(n <= 4) return 2;
-  if(n <= 9) return 3;
-  return 4;
+  const cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+  // phones: never more than 2 columns, panels get too narrow otherwise
+  return Math.min(cols, window.innerWidth < 700 ? 2 : 4);
 }
 
 function panelStatusHTML(p){
@@ -1118,6 +1216,142 @@ function addPlace(r){
   if(card) startRename(card, p);
 }
 
+/* ================= share button ================= */
+const shareBtn = document.getElementById("shareBtn");
+shareBtn.addEventListener("click", async () => {
+  if(!places.length){ alert("Add some places first — then the link can carry them."); return; }
+  const url = location.href.split("#")[0] + "#" + placesHash();
+  track("share-link");
+  try{
+    await navigator.clipboard.writeText(url);
+    shareBtn.textContent = "✓";
+    setTimeout(() => { shareBtn.textContent = "🔗"; }, 1600);
+  }catch{
+    prompt("Copy this link — it carries your whole list:", url);
+  }
+});
+
+/* ================= rain alerts ================= */
+// notifies while the tab is open: when a place flips dry → wet, and when the
+// forecast expects rain within ~30 min. State transitions only, never repeats.
+const ALERT_KEY = "rainwatch:alerts";
+const NOTIF_ICON = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🌧️</text></svg>';
+const alertBtn = document.getElementById("alertBtn");
+const alertState = {}; // id -> {primed, wet, upcomingAt, lastStartAt}
+let alertsOn = localStorage.getItem(ALERT_KEY) === "1";
+if(alertsOn && (!("Notification" in window) || Notification.permission !== "granted")) alertsOn = false;
+
+function renderAlertBtn(){
+  if(!("Notification" in window)){ alertBtn.style.display = "none"; return; }
+  alertBtn.textContent = alertsOn ? "🔔" : "🔕";
+  alertBtn.classList.toggle("on", alertsOn);
+  alertBtn.title = alertsOn
+    ? "Rain alerts are on (while this tab is open) — click to turn off"
+    : "Turn on rain alerts — get notified when rain starts at your places";
+}
+alertBtn.addEventListener("click", async () => {
+  if(alertsOn){
+    alertsOn = false;
+  }else{
+    if(Notification.permission === "denied"){
+      alert("Notifications are blocked for this site — allow them in your browser's site settings first.");
+      return;
+    }
+    if(await Notification.requestPermission() !== "granted") return;
+    alertsOn = true;
+    track("alerts-on");
+    notify("Rain alerts on", "You'll get a notification when rain starts at one of your places (while this tab is open).", "hello");
+  }
+  localStorage.setItem(ALERT_KEY, alertsOn ? "1" : "0");
+  renderAlertBtn();
+});
+renderAlertBtn();
+
+function notify(title, body, tag){
+  try{ new Notification(title, {body, tag: "rainwatch-" + tag, icon: NOTIF_ICON}); }
+  catch(err){ console.warn("notification failed", err); } // e.g. Android needs a service worker
+}
+
+function upcomingWetSlot(w){
+  if(!w?.times) return null;
+  const now = Date.now();
+  for(let i = 0; i < w.times.length; i++){
+    const t = new Date(w.times[i] + (w.utcOffset || "")).getTime();
+    if(t >= now && w.mm[i] >= 0.1) return t;
+  }
+  return null;
+}
+
+function checkAlerts(){
+  if(!alertsOn || !("Notification" in window) || Notification.permission !== "granted") return;
+  for(const p of places){
+    const s = statusFor(p);
+    if(!s) continue;
+    const st = alertState[p.id] ||= {primed:false, wet:false, upcomingAt:0, lastStartAt:0};
+    const who = p.name || p.place;
+    // first reading after load is the baseline — alert on changes, not on open
+    if(!st.primed){ st.primed = true; st.wet = s.wet; continue; }
+    if(s.wet && !st.wet && Date.now() - st.lastStartAt > 30 * 60_000){
+      st.lastStartAt = Date.now();
+      st.upcomingAt = 0;
+      notify(`🌧️ ${s.label} at ${who}`,
+        p.place + (s.rate > 0 ? ` — ${s.rate.toFixed(1)} mm/h` : s.radar ? " — showing on radar" : ""),
+        p.id);
+    }
+    st.wet = s.wet;
+    if(!s.wet){
+      const t = upcomingWetSlot(weather[p.id]);
+      if(t && t - Date.now() <= 35 * 60_000){
+        // same rain event drifts a few minutes between syncs — don't re-notify it
+        if(!st.upcomingAt || Math.abs(t - st.upcomingAt) > 45 * 60_000){
+          st.upcomingAt = t;
+          notify(`☔ Rain expected at ${who}`, `${p.place} — around ${fmtTime(t)}`, p.id + "-soon");
+        }
+      }else if(!t){
+        st.upcomingAt = 0; // forecast cleared — re-arm for the next event
+      }
+    }
+  }
+}
+
+/* ================= "me" pin ================= */
+const meBtn = document.getElementById("meBtn");
+meBtn.addEventListener("click", () => {
+  if(!navigator.geolocation){ alert("Your browser doesn't offer geolocation."); return; }
+  meBtn.disabled = true;
+  meBtn.textContent = "…";
+  const done = () => { meBtn.disabled = false; meBtn.textContent = "📍"; };
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    let placeName = `${lat.toFixed(3)}°, ${lon.toFixed(3)}°`;
+    try{ // keyless client-side reverse geocoding
+      const d = await (await fetch("https://api.bigdatacloud.net/data/reverse-geocode-client" +
+        `?latitude=${lat}&longitude=${lon}&localityLanguage=en`)).json();
+      const parts = [d.city || d.locality, d.principalSubdivision, d.countryCode].filter(Boolean);
+      if(parts.length) placeName = parts.join(", ");
+    }catch{ /* coords string is a fine fallback */ }
+    let p = places.find(x => x.me);
+    if(p){ // moved since last time — update in place instead of duplicating
+      Object.assign(p, {lat, lon, place: placeName, img: undefined, imgTried: false});
+    }else{
+      p = {id: uid(), name: "Me", place: placeName, lat, lon, colorIdx: nextColorIdx(), me: true};
+      places.unshift(p); // your own card always sits first
+    }
+    savePlaces();
+    track("me-pin");
+    renderCards(); renderMarkers();
+    if(viewMode === "split") buildSplit();
+    fetchPlaceImage(p);
+    syncWeather([p.id]);
+    sampleRadar();
+    map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 9), {duration:1.2});
+    done();
+  }, err => {
+    alert("Couldn't get your location — " + (err.message || "permission denied") + ".");
+    done();
+  }, {timeout: 10_000, maximumAge: 300_000});
+});
+
 /* ================= tickers & lifecycle ================= */
 (async function radarLoop(){
   await syncRadar();
@@ -1168,6 +1402,19 @@ setInterval(() => {
 // whenever the tab becomes visible again, pull the freshest data immediately
 document.addEventListener("visibilitychange", () => {
   if(document.visibilityState === "visible"){ syncRadar(); syncWeather(); }
+});
+
+// re-flow maps after rotation / window resize
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    map.invalidateSize();
+    if(viewMode === "split" && places.length){
+      splitEl.style.gridTemplateColumns = `repeat(${splitCols(places.length)}, 1fr)`;
+      for(const id in splitMaps) splitMaps[id].map.invalidateSize();
+    }
+  }, 250);
 });
 
 renderCards();
